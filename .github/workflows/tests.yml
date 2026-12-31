@@ -30,11 +30,13 @@ jobs:
             python: '3.13'
           - os: windows-latest
             python: '3.13'
-          - os: macos-latest
+          - os: macos-26-intel  # the arm64 Macs behind macos-latest are short: a job waits 15 minutes, is cancelled unrun, and the run reads as failed
             python: '3.13'
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: ${{ matrix.python }}
       - name: Tests, including the leak check
@@ -47,3 +49,67 @@ jobs:
           export FDB_HOME="$RUNNER_TEMP/fdb-home"
           python fuck_data_brokers.py status
           python fuck_data_brokers.py auto || test $? -eq 1
+
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: No unused imports, undefined names or other mistakes pyflakes can see
+        run: |
+          python -m pip install --quiet pyflakes==3.4.0
+          python -m pyflakes fuck_data_brokers.py src tests
+
+  types:
+    name: Types
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: The type annotations agree with the code
+        run: |
+          python -m pip install --quiet basedpyright==1.40.3
+          basedpyright
+
+  package:
+    name: Package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Build the source archive and the wheel
+        run: |
+          python -m pip install --quiet build
+          python -m build
+      - name: The wheel installs and runs with its lists
+        run: |
+          python -m venv "$RUNNER_TEMP/try"
+          "$RUNNER_TEMP/try/bin/pip" install --quiet dist/*.whl
+          "$RUNNER_TEMP/try/bin/fuck-data-brokers" --help
+          FDB_HOME="$RUNNER_TEMP/fdb-home" "$RUNNER_TEMP/try/bin/fuck-data-brokers" status
+          "$RUNNER_TEMP/try/bin/python" -I -m fuck_data_brokers --help
+          "$RUNNER_TEMP/try/bin/python" -I -c "from fuck_data_brokers import registry, replies; assert registry.BUNDLED_LIST.exists() and registry.MORE_LIST.exists() and registry.APPS_LIST.exists() and replies.LEARNED"
+          "$RUNNER_TEMP/try/bin/python" -I -c "import pathlib, fuck_data_brokers; assert pathlib.Path(fuck_data_brokers.__file__).with_name('py.typed').is_file()"
+      - name: The source archive runs and passes its own tests
+        run: |
+          mkdir "$RUNNER_TEMP/sdist"
+          tar -xzf dist/*.tar.gz -C "$RUNNER_TEMP/sdist"
+          cd "$RUNNER_TEMP"/sdist/*/
+          python fuck_data_brokers.py --help
+          python -m unittest

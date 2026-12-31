@@ -26,15 +26,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: '3.13'
       - name: Find lists that have gone stale
         run: |
           python - > stale.md <<'EOF'
           import datetime, json
-          sources = json.load(open('brokers.json', encoding='utf-8'))['sources']
+          LISTS = 'src/fuck_data_brokers/data/'
+          sources = json.load(open(LISTS + 'brokers.json', encoding='utf-8'))['sources']
           today, lines = datetime.date.today(), []
           for key, source in sorted(sources.items()):
               if source.get('url') or not source.get('captured'):
@@ -45,11 +48,11 @@ jobs:
           if lines:
               print('These broker lists are refreshed by hand, because their websites do not allow programs to fetch them. They are getting old:\n')
               print('\n'.join(lines))
-              print('\nBrokers that registered since then are missing from the list until this is done. Commit the changed `brokers.json` and close this issue.')
+              print('\nBrokers that registered since then are missing from the list until this is done. Commit the changed `src/fuck_data_brokers/data/brokers.json` and close this issue.')
           for file, group, what in (('platforms.json', 'platforms', 'platforms'), ('more_brokers.json', 'brokers', 'reported brokers')):
-              old = [entry for entry in json.load(open(file, encoding='utf-8'))[group] if (today - datetime.date.fromisoformat(entry['checked'])).days > 90]
+              old = [entry for entry in json.load(open(LISTS + file, encoding='utf-8'))[group] if (today - datetime.date.fromisoformat(entry['checked'])).days > 90]
               if old:
-                  print('\nThese ' + what + ' were last read on their own pages more than 90 days ago. Open each page, correct `' + file + '` if anything moved, and set `checked` to today:\n')
+                  print('\nThese ' + what + ' were last read on their own pages more than 90 days ago. Open each page, correct `' + LISTS + file + '` if anything moved, and set `checked` to today:\n')
                   print('\n'.join('- **' + entry['name'] + '**: read ' + entry['checked'] + ' on ' + entry['evidence'] for entry in old))
           EOF
           cat stale.md
@@ -58,19 +61,21 @@ jobs:
           git clone --quiet --depth 1 https://github.com/datenanfragen/data directory
           python - > hunt.md <<'EOF'
           import glob, json, re
+          LISTS = 'src/fuck_data_brokers/data/'
           EUROPE = set('at be bg hr cy cz dk ee fi fr de gr hu ie it lv lt lu mt nl pl pt ro sk si es se'.split())
           key = lambda name: re.sub(r'[^a-z0-9]+', ' ', name.lower()).strip()
-          more = json.load(open('more_brokers.json', encoding='utf-8'))
-          known = {key(entry['name']) for entry in more['brokers']} | {key(name) for name in more.get('looked_at', {})}
+          plain = lambda words: re.sub(r'[^\w .,:/()&+-]', ' ', str(words))[:120]  # their words, in our issue: no mentions, links or markup
+          more = json.load(open(LISTS + 'more_brokers.json', encoding='utf-8'))
+          known = {key(entry['name']) for entry in more['brokers']} | {key(name) for name in more.get('looked_at', {})} | {key(entry['name']) for entry in more.get('left_out', {}).values()}
           found = []
           for file in sorted(glob.glob('directory/companies/*.json')):
               record = json.load(open(file, encoding='utf-8'))
               if 'addresses' in record.get('categories', []) and EUROPE & set(record.get('relevant-countries', [])) and key(record['name']) not in known:
-                  found.append('- **' + record['name'] + '** (' + ', '.join(record['relevant-countries']) + '): ' + (record.get('web') or 'no website listed')
-                               + ' , their record: https://github.com/datenanfragen/data/blob/master/companies/' + record['slug'] + '.json')
+                  found.append('- **' + plain(record['name']) + '** (' + plain(', '.join(record['relevant-countries'])) + '): ' + (plain(record.get('web')) if record.get('web') else 'no website listed')
+                               + ' , their record: https://github.com/datenanfragen/data/blob/master/companies/' + re.sub(r'[^A-Za-z0-9._-]', '', str(record['slug'])) + '.json')
           if found:
               print('The open Data Requests directory lists these European companies as address traders, and nobody here has looked at them yet. A directory entry is not evidence.\n')
-              print('For each one, read the company\'s own pages. If it rents, sells or passes on consumer data, add it to `more_brokers.json` with the privacy address printed on its own pages, a link to the evidence, `"only": ["eu"]` and today as `checked`. If it does not, add its name to `looked_at` in that file with the reason. Either way it leaves this list.\n')
+              print('For each one, read the company\'s own pages. If it rents, sells or passes on consumer data, add it to `src/fuck_data_brokers/data/more_brokers.json` with the privacy address printed on its own pages, a link to the evidence, `"only": ["eu"]` and today as `checked`. If it does not, add its name to `looked_at` in that file with the reason. Either way it leaves this list.\n')
               print('\n'.join(found))
           EOF
           cat hunt.md
